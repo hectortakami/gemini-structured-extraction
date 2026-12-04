@@ -86,9 +86,12 @@ cp .env.example .env
 Paste your key after `GEMINI_API_KEY=` in `.env`, then:
 
 ```bash
-python check_key.py        # checks the key, every model in GEMINI_MODELS and embeddings
-python test_extractor.py   # offline tests of the schema and the routing rules
-python extractor.py        # runs the pipeline on four sample emails
+python check_key.py               # checks the key, every model in GEMINI_MODELS and embeddings
+python test_extractor.py          # offline tests of the schema and the routing rules
+python test_evaluate.py           # offline tests of the evaluation harness, repair loop, and fallback
+python evaluate.py --offline      # runs the evaluation harness offline with a fake model client
+python evaluate.py                # runs the evaluation harness against the Gemini API (requires GEMINI_API_KEY)
+python extractor.py               # runs the pipeline on four sample emails
 ```
 
 ## Project structure
@@ -96,7 +99,10 @@ python extractor.py        # runs the pipeline on four sample emails
 | File | Purpose |
 | --- | --- |
 | `extractor.py` | The pipeline: schema, model client with fallback, extraction with repair, and routing |
+| `evaluate.py` | Evaluation harness reporting per-field and routing accuracy (supports `--offline` fake client and live Gemini) |
+| `eval_dataset.json` | Labeled evaluation dataset (26 emails covering every `request_type` and routing `status`) |
 | `test_extractor.py` | Offline tests for the validators and the routing rules |
+| `test_evaluate.py` | Offline tests for the evaluation harness, dataset coverage, repair loop, and model fallback |
 | `check_key.py` | Checks the API key and which models answer right now |
 | `requirements.txt` | Dependencies |
 | `.env.example` | Template for `.env`, with the key and the model list |

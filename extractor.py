@@ -7,7 +7,7 @@ the schema (TripRequest), the instructions (SYSTEM) and the routing rules (route
 
 import os
 from datetime import date
-from typing import Literal
+from typing import Any, Literal, Protocol
 
 from dotenv import load_dotenv
 from google import genai
@@ -66,12 +66,31 @@ class TripRequest(BaseModel):
 # 3. Model client
 # ==================================
 load_dotenv()
-client = genai.Client(
-    api_key=os.environ["GEMINI_API_KEY"],
-    enterprise=False,
-    # Each model gets 3 attempts with exponential backoff (about 1s, then 2s) for 408, 429 and 5xx errors
-    http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=3)),
-)
+client: Any = None
+
+
+class _ModelsClient(Protocol):
+    def generate_content(
+        self, *, model: str, contents: str, config: types.GenerateContentConfig
+    ) -> Any: ...
+
+
+class ModelClient(Protocol):
+    models: _ModelsClient
+
+
+def get_client() -> genai.Client:
+    """Return the shared Gemini client, initializing it on first use."""
+    global client
+    if client is None:
+        client = genai.Client(
+            api_key=os.environ["GEMINI_API_KEY"],
+            enterprise=False,
+            # Each model gets 3 attempts with exponential backoff (about 1s, then 2s) for 408, 429 and 5xx errors
+            http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=3)),
+        )
+    return client
+
 
 # Models to try in order. If one is overloaded or unavailable, the next one answers.
 MODELS = [
@@ -90,12 +109,17 @@ SYSTEM = (
 )
 
 
-def generate_with_fallback(prompt: str, config: types.GenerateContentConfig) -> tuple[str, str]:
+def generate_with_fallback(
+    prompt: str,
+    config: types.GenerateContentConfig,
+    client: ModelClient | None = None,
+) -> tuple[str, str]:
     """Try each model in MODELS until one answers. Returns (text, model that answered)."""
+    active_client = client if client is not None else get_client()
     last_error: errors.APIError | None = None
     for model in MODELS:
         try:
-            response = client.models.generate_content(model=model, contents=prompt, config=config)
+            response = active_client.models.generate_content(model=model, contents=prompt, config=config)
             return response.text or "", model
         except errors.APIError as err:
             if err.code not in FALLBACK_STATUS:
@@ -113,21 +137,25 @@ def build_prompt(email: str) -> str:
     return f"Today is {date.today().isoformat()}.\n\nEmail:\n{email}"
 
 
-def call_model(prompt: str) -> tuple[str, str]:
+def call_model(prompt: str, client: ModelClient | None = None) -> tuple[str, str]:
     """Send a prompt to the model. Returns (raw JSON answer, model that answered)."""
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM,
         response_mime_type="application/json",
         response_json_schema=TripRequest.model_json_schema(),
     )
-    return generate_with_fallback(prompt, config)
+    return generate_with_fallback(prompt, config, client=client)
 
 
-def extract(email: str, max_repairs: int = 1) -> TripRequest | None:
+def extract(
+    email: str,
+    max_repairs: int = 1,
+    client: ModelClient | None = None,
+) -> TripRequest | None:
     """Extract and validate one email. Returns None if the output is still invalid: a person reviews it."""
     prompt = build_prompt(email)
     for attempt in range(max_repairs + 1):
-        raw, model = call_model(prompt)
+        raw, model = call_model(prompt, client=client)
         try:
             return TripRequest.model_validate_json(raw)
         except ValidationError as err:
