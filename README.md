@@ -87,16 +87,37 @@ Paste your key after `GEMINI_API_KEY=` in `.env`, then:
 
 ```bash
 python check_key.py        # checks the key, every model in GEMINI_MODELS and embeddings
-python test_extractor.py   # offline tests of the schema and the routing rules
+python test_extractor.py   # offline tests of the schema, the routing rules and extraction with a fake model
+python test_evaluate.py    # offline tests of the evaluation harness
 python extractor.py        # runs the pipeline on four sample emails
 ```
+
+The tests need no API key and make no network calls. They also run with `pytest` if you have it installed.
+
+## Evaluation
+
+`eval_dataset.json` holds 27 labeled emails covering every `request_type` and every routing status. `evaluate.py` runs the pipeline over them and reports routing accuracy (overall and per status), accuracy per field, and every mismatch.
+
+```bash
+python evaluate.py                        # live: calls Gemini, needs GEMINI_API_KEY
+python evaluate.py --fake                 # offline: a fake client replays scripted answers, no key or network
+python evaluate.py --json results.json    # also saves the summary and per-case results
+```
+
+- **Dates are relative.** The dataset writes dates as templates (`{date:+14}` in an email, `{iso:+14}` in a label), resolved against the day of the run, so the labels never fall into the past.
+- **Scoring.** `request_type`, `departure_date`, `passengers` and `urgent` must match exactly. `origin` and `destination` are compared ignoring case and punctuation, and a label can list several acceptable answers (`"Teterboro"`, `"TEB"`, `"KTEB"`). `summary` is free text and isn't scored. When the pipeline returns no record, every field counts as wrong.
+- **Offline-only cases.** `invalid_needs_review` depends on the model failing twice, not on the email, so its two cases script that failure with `fake_responses` and run only with `--fake`.
+- **`--fake` scores 100% by design.** The fake model answers from the labels. It checks the harness and the repair and routing logic, not the model. Only a live run measures the model.
 
 ## Project structure
 
 | File | Purpose |
 | --- | --- |
 | `extractor.py` | The pipeline: schema, model client with fallback, extraction with repair, and routing |
-| `test_extractor.py` | Offline tests for the validators and the routing rules |
+| `test_extractor.py` | Offline tests for the validators, the routing rules and extraction with a fake model |
+| `evaluate.py` | Evaluation harness: runs the pipeline over the dataset and reports accuracy; includes the fake model client |
+| `eval_dataset.json` | Labeled sample emails with the expected fields and routing status |
+| `test_evaluate.py` | Offline tests for the harness and the dataset labels |
 | `check_key.py` | Checks the API key and which models answer right now |
 | `requirements.txt` | Dependencies |
 | `.env.example` | Template for `.env`, with the key and the model list |
@@ -182,7 +203,7 @@ Consistency comes from the schema, the validators and a clear prompt. For curren
 
 ## Next steps
 
-- An evaluation set of real, anonymized emails with the expected output, run on every prompt or model change.
+- Grow the evaluation set with real, anonymized emails, and run it on every prompt or model change.
 - Inbox ingestion and a real database, with idempotency by email ID.
 - Masking of personal data before it reaches the model.
 - Logging of model, tokens, latency and cost per email.

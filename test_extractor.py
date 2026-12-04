@@ -1,10 +1,14 @@
 """Offline tests: they check the schema and the routing rules without calling the API."""
 
+import json
 from datetime import date, timedelta
+from unittest.mock import patch
 
+from google.genai import errors
 from pydantic import ValidationError
 
-from extractor import TripRequest, route
+from evaluate import FakeClient
+from extractor import TripRequest, extract, route
 
 FUTURE = (date.today() + timedelta(days=15)).isoformat()
 GOOD = {
@@ -37,7 +41,19 @@ def test_routing() -> None:
     assert route(None) == ("invalid_needs_review", [])
 
 
+def test_extract_with_fake_client() -> None:
+    overloaded = errors.ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE", "message": "overloaded"}})
+    fake = FakeClient([overloaded, json.dumps({**GOOD, "passengers": 0}), json.dumps(GOOD)])
+    with patch("extractor.MODELS", ["model-a", "model-b"]):
+        request = extract("Hi team, we need to fly 4 people from Houston Hobby to Teterboro.", client=fake)
+        # 503 on model-a falls back to model-b; its invalid answer gets one repair attempt
+        assert request == TripRequest.model_validate(GOOD)
+        assert [call["model"] for call in fake.calls] == ["model-a", "model-b", "model-a"]
+        assert "Your previous answer" in fake.calls[2]["contents"]
+        assert extract("Hi team", client=FakeClient(["not json", "still not json"])) is None
+
+
 if __name__ == "__main__":
-    for test in (test_validators, test_routing):
+    for test in (test_validators, test_routing, test_extract_with_fake_client):
         test()
         print(f"PASS  {test.__name__}")
